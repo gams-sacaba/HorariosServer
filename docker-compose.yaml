@@ -1,0 +1,26 @@
+services:
+  mysql:
+    image: mysql:5.7
+    container_name: horarios-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: horarios
+      MYSQL_USER: horarios
+      MYSQL_PASSWORD: horarios123
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+
+  adminer:
+    image: adminer:latest
+    container_name: horarios-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      - mysql
+
+volumes:
+  mysql_data:

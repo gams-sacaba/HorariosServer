@@ -1,5 +1,7 @@
 import {Router} from "express";
-import {login, resincronizar} from "./controllers/intercomunicacion.controller";
+import {resincronizar} from "./controllers/intercomunicacion.controller";
+import {login, me, logout} from "./controllers/auth.controller";
+import {siauLogin, siauCallback} from "./controllers/siau.controller";
 import {
     getResumenMarcaciones,
     getJornada,
@@ -50,6 +52,11 @@ import {
 const router = Router();
 //Ruta para Login
 router.post("/login",login);
+router.post("/auth/local/login", login);
+router.get("/auth/me", me);
+router.post("/auth/logout", logout);
+router.get("/auth/siau/login", siauLogin);
+router.get("/auth/siau/callback", siauCallback);
 
 // Rutas para operaciones con Terminales
 router.get("/terminal/:id",getTerminal);

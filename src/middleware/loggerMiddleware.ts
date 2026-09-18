@@ -1,16 +1,15 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request } from 'express';
 import morgan from 'morgan';
 import logger from '../logger/logger';
 
-// Token personalizado para el cuerpo
-morgan.token('body', (req: Request) => JSON.stringify(req.body));
+morgan.token('route', (req: Request) => req.route?.path || '[sin ruta]');
 morgan.token('client-ip', (req: Request) => {
     const ip = req.ip || req.connection.remoteAddress || '';
     return ip.replace(/^::ffff:/, '');
 });
 // Define directamente el formato como string
 const requestLogger = morgan(
-    ':client-ip :method :url :status :res[content-length] - :response-time ms :body',
+    ':client-ip :method :route :status :res[content-length] - :response-time ms',
     {
         stream: {
             write: (message) => logger.info(message.trim())

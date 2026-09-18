@@ -12,13 +12,13 @@ const app = express()
 app.set('trust proxy', true);
 app.use(express.json({limit: '20mb'}))
 app.use(express.urlencoded({extended: true}))
-app.use(cors());
+app.use(cors({origin: process.env.HORARIOS_UI_URL || "http://localhost:4200", credentials: true}));
 //app.use(morgan("dev"))
 app.use(requestLogger);
-app.use(errorHandler);
 app.use(express.static(path.join(__dirname, "../public")))
 
 app.use("/api", routes)
+app.use(errorHandler);
 app.use("/api", (req, res) => {
     res.status(404).json({
         mensaje: "Ruta no encontrada",

@@ -16,6 +16,8 @@ import {UsuarioLogin} from "./entity/UsuarioLogin";
 import {Grupo} from "./entity/Grupo";
 import {IpUsuario} from "./entity/IpUsuario";
 import {Notificacion} from "./entity/Notificacion";
+import {AuthSession} from "./entity/AuthSession";
+import {OAuthTransaction} from "./entity/OAuthTransaction";
 
 export const AppDataSource = new DataSource({
     type: "mysql",
@@ -24,10 +26,10 @@ export const AppDataSource = new DataSource({
     username: "horarios",
     password: "horarios123",
     database: "horarios",
-    synchronize: true,
+    synchronize: false,
     logging: false,
     entities: [Terminal, Usuario, Marcacion, JornadaDia, Horario, Jornada, Turno, Asueto,
-                Sincronizacion, Interrupcion, UsuarioLogin, Grupo, IpUsuario, Notificacion],
+                Sincronizacion, Interrupcion, UsuarioLogin, Grupo, IpUsuario, Notificacion, AuthSession, OAuthTransaction],
     subscribers: [],
     migrations: [],
 })

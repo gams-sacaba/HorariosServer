@@ -1,9 +1,6 @@
 import mongoose from 'mongoose';
 import { conectarMongo } from '../mongo.connection';
 import { Request, Response } from "express";
-import { UsuarioLogin } from "../entity/UsuarioLogin";
-import bcrypt from "bcrypt";
-import {IpUsuario} from "../entity/IpUsuario";
 import fs from "fs";
 import moment from "moment";
 import {Terminal} from "../entity/Terminal";
@@ -61,34 +58,6 @@ export async function obtenerSolicitudesAprobadasPorCI(ci: number) {
     console.error('[Mongo] Error al obtener solicitudes:', error.message);
     return null;
   }
-}
-
-export const login = async (req: Request, res: Response) => {
-  const { usuario, clave } = req.body;
-  const usuarioBD = await UsuarioLogin.findOneBy({ nombreUsuario: usuario });
-  if (!usuarioBD) {
-    console.log("usuario no encontrado");
-    return res.status(401).json({ mensaje: "Usuario no encontrado" });
-  }
-  const esClaveValida = await bcrypt.compare(clave, usuarioBD.clave);
-  if (!esClaveValida) {
-    console.log("clave invalida");
-    return res.status(401).json({ mensaje: "La contraseña es incorrecta" });
-  }
-  const aux = req.ip || req.connection.remoteAddress || '';
-  let ip = aux.replace(/^::ffff:/, '');
-  const yaExiste = await IpUsuario.findOneBy({ ip, usuario: { id: usuarioBD.id } });
-  if (!yaExiste) {
-    const ipUsuario = new IpUsuario()
-    ipUsuario.ip = ip;
-    ipUsuario.usuario = usuarioBD;
-    await ipUsuario.save();
-  }
-  return res.json({
-    id: usuarioBD.id,
-    nombre: usuarioBD.nombre,
-    rol: usuarioBD.rol,
-  });
 }
 
 export const resincronizar = async (req: Request, res: Response) => {

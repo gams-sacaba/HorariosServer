@@ -2,7 +2,7 @@ import axios from "axios";
 import {createHash, randomBytes} from "crypto";
 import {Request, Response} from "express";
 import jwt, {JwtPayload} from "jsonwebtoken";
-import jwksClient from "jwks-rsa";
+import jwksClient, {JwksError, SigningKeyNotFoundError} from "jwks-rsa";
 import {LessThan} from "typeorm";
 import {AppDataSource} from "../data-source";
 import {OAuthTransaction} from "../entity/OAuthTransaction";
@@ -91,43 +91,77 @@ export interface SiauClaims {
 }
 
 export class InvalidAccessToken extends Error {}
+export class InvalidLogoutToken extends Error {}
+class InvalidOAuthResponse extends Error {}
+
+const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
 
 let cachedJwksUrl: string | null = null;
 let cachedJwks: ReturnType<typeof jwksClient> | null = null;
 
-export async function verifyAccessToken(token: string): Promise<SiauClaims> {
-    const config = siauConfig();
-    const decoded = jwt.decode(token, {complete: true});
-    if (!decoded || typeof decoded === "string" || decoded.header.alg !== "RS256" ||
-        typeof decoded.header.kid !== "string" || !decoded.header.kid) {
-        throw new InvalidAccessToken("Cabecera JWT no válida");
-    }
-    const jwksUrl = `${config.internalUrl.replace(/\/+$/, "")}/.well-known/jwks.json`;
+function getJwks(internalUrl: string): ReturnType<typeof jwksClient> {
+    const jwksUrl = `${internalUrl.replace(/\/+$/, "")}/.well-known/jwks.json`;
     if (!cachedJwks || cachedJwksUrl !== jwksUrl) {
         cachedJwks = jwksClient({jwksUri: jwksUrl, cache: true, cacheMaxAge: 600000, cacheMaxEntries: 5, timeout: 5000});
         cachedJwksUrl = jwksUrl;
     }
-    const key = await cachedJwks.getSigningKey(decoded.header.kid);
-    let payload: string | JwtPayload;
+    return cachedJwks;
+}
+
+async function verifySiauJwt(token: string, requiredType?: string): Promise<JwtPayload> {
+    const config = siauConfig();
+    const decoded = jwt.decode(token, {complete: true});
+    if (typeof decoded?.header.kid !== "string" || !decoded.header.kid ||
+        requiredType !== undefined && decoded.header.typ !== requiredType) {
+        throw new jwt.JsonWebTokenError("Cabecera JWT no válida");
+    }
+    const key = await getJwks(config.internalUrl).getSigningKey(decoded.header.kid);
+    const payload = jwt.verify(token, key.getPublicKey(), {
+        algorithms: ["RS256"],
+        issuer: config.publicUrl,
+        audience: config.clientId,
+    });
+    if (typeof payload === "string") throw new jwt.JsonWebTokenError("Payload JWT no válido");
+    return payload;
+}
+
+export async function verifyAccessToken(token: string): Promise<SiauClaims> {
+    let payload: JwtPayload;
     try {
-        payload = jwt.verify(token, key.getPublicKey(), {
-            algorithms: ["RS256"],
-            issuer: config.publicUrl,
-            audience: config.clientId,
-        });
-    } catch {
+        payload = await verifySiauJwt(token);
+    } catch (error) {
+        if (!(error instanceof jwt.JsonWebTokenError) && !(error instanceof SigningKeyNotFoundError)) throw error;
         throw new InvalidAccessToken("Firma o claims JWT no válidos");
     }
-    if (typeof payload === "string" ||
-        payload.iss !== config.publicUrl ||
-        !(payload.aud === config.clientId || Array.isArray(payload.aud) && payload.aud.includes(config.clientId)) ||
-        typeof payload.exp !== "number" || payload.exp * 1000 <= Date.now() ||
-        typeof payload.externalKey !== "string" || !payload.externalKey || payload.externalKey.length > 191 ||
-        typeof payload.name !== "string" || !payload.name || payload.name.length > 255 ||
-        typeof payload.sid !== "string" || !payload.sid || payload.sid.length > 255) {
+    const {externalKey, name, sid, exp} = payload;
+    if (typeof exp !== "number" ||
+        typeof externalKey !== "string" || !externalKey || externalKey.length > 191 ||
+        typeof name !== "string" || !name || name.length > 255 ||
+        typeof sid !== "string" || !sid || sid.length > 255) {
         throw new InvalidAccessToken("Claims SIAU no válidos");
     }
-    return {externalKey: payload.externalKey, name: payload.name, sid: payload.sid, exp: payload.exp};
+    return {externalKey, name, sid, exp};
+}
+
+export async function verifyLogoutToken(token: string): Promise<string> {
+    let payload: JwtPayload;
+    try {
+        payload = await verifySiauJwt(token, "logout+jwt");
+    } catch (error) {
+        if (!(error instanceof jwt.JsonWebTokenError) && !(error instanceof SigningKeyNotFoundError)) throw error;
+        throw new InvalidLogoutToken("Firma o claims de logout_token no válidos");
+    }
+    const {exp, iat, jti, sid, events} = payload;
+    const logoutEvent = events?.[BACKCHANNEL_LOGOUT_EVENT];
+    if (typeof exp !== "number" || !Number.isSafeInteger(iat) ||
+        typeof jti !== "string" || !jti.trim() ||
+        typeof sid !== "string" || !sid.trim() || sid.length > 255 ||
+        !events || typeof events !== "object" || Array.isArray(events) ||
+        !logoutEvent || typeof logoutEvent !== "object" || Array.isArray(logoutEvent) ||
+        Object.prototype.hasOwnProperty.call(payload, "nonce")) {
+        throw new InvalidLogoutToken("Claims de logout_token no válidos");
+    }
+    return sid;
 }
 
 export interface SiauTokens {
@@ -139,6 +173,10 @@ export interface SiauTokens {
 
 function formValue(value: string): string {
     return new URLSearchParams({value}).toString().slice("value=".length);
+}
+
+function isPositiveNumber(value: unknown): value is number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
 async function tokenRequest(fields: Record<string, string>): Promise<SiauTokens> {
@@ -153,10 +191,8 @@ async function tokenRequest(fields: Record<string, string>): Promise<SiauTokens>
     if (!body || typeof body.access_token !== "string" || !body.access_token ||
         typeof body.refresh_token !== "string" || !body.refresh_token ||
         body.token_type !== "Bearer" ||
-        typeof body.expires_in !== "number" || !Number.isFinite(body.expires_in) || body.expires_in <= 0 ||
-        typeof body.refresh_token_expires_in !== "number" ||
-        !Number.isFinite(body.refresh_token_expires_in) || body.refresh_token_expires_in <= 0) {
-        throw new Error("Respuesta OAuth no válida");
+        !isPositiveNumber(body.expires_in) || !isPositiveNumber(body.refresh_token_expires_in)) {
+        throw new InvalidOAuthResponse("Respuesta OAuth no válida");
     }
     const now = Date.now();
     return {
@@ -171,10 +207,30 @@ export function isInvalidGrant(error: unknown): boolean {
     return axios.isAxiosError(error) && error.response?.data?.error === "invalid_grant";
 }
 
+export function isSiauRequestError(error: unknown): boolean {
+    return axios.isAxiosError(error);
+}
+
+export function isSiauUnavailable(error: unknown): boolean {
+    if (error instanceof InvalidOAuthResponse || error instanceof JwksError) return true;
+    if (!axios.isAxiosError(error)) return false;
+    const status = error.response?.status;
+    return status === undefined || status === 408 || status === 429 || status >= 500;
+}
+
 export async function exchangeCode(code: string, verifier: string): Promise<SiauTokens> {
     return tokenRequest({grant_type: "authorization_code", code, redirect_uri: siauConfig().callbackUrl, code_verifier: verifier});
 }
 
 export async function refreshTokens(refreshToken: string): Promise<SiauTokens> {
     return tokenRequest({grant_type: "refresh_token", refresh_token: refreshToken});
+}
+
+export async function logoutSiauSession(sid: string): Promise<void> {
+    const config = siauConfig();
+    await axios.post(`${config.internalUrl.replace(/\/+$/, "")}/internal/sessions/logout`, {sid}, {
+        auth: {username: config.clientId, password: config.clientSecret},
+        timeout: 10000,
+        maxRedirects: 0,
+    });
 }

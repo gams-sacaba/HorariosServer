@@ -4,6 +4,8 @@ import {UsuarioLogin} from "../entity/UsuarioLogin";
 import {IpUsuario} from "../entity/IpUsuario";
 import {clearSessionCookie, createSession, deleteSession, getSession, readSessionCookie, setSessionCookie} from "../auth/session";
 import {currentSiauSession, SiauUnavailable} from "../auth/siau-session";
+import {isSiauRequestError, logoutSiauSession} from "../auth/siau";
+import logger from "../logger/logger";
 
 export const login = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -51,9 +53,25 @@ export const me = async (req: Request, res: Response, next: NextFunction) => {
 };
 
 export const logout = async (req: Request, res: Response, next: NextFunction) => {
+    const sessionId = readSessionCookie(req);
     try {
-        await deleteSession(readSessionCookie(req));
-        clearSessionCookie(res);
+        try {
+            const session = await getSession(sessionId);
+            if (session?.authMethod === "SIAU" && session.sid) {
+                try {
+                    await logoutSiauSession(session.sid);
+                } catch (error) {
+                    if (!isSiauRequestError(error)) throw error;
+                    logger.warn(`No fue posible cerrar la sesión en SIAU: ${error instanceof Error ? error.message : error}`);
+                }
+            }
+        } finally {
+            try {
+                await deleteSession(sessionId);
+            } finally {
+                clearSessionCookie(res);
+            }
+        }
         return res.sendStatus(204);
     } catch (err) {
         next(err);

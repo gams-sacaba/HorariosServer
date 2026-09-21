@@ -13,20 +13,25 @@ const cookieOptions = {
     path: "/",
 };
 
+function isSessionId(id: string | null): id is string {
+    return typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
+}
+
 export async function createSession(usuario: UsuarioLogin, authMethod: AuthMethod): Promise<AuthSession> {
     const now = new Date();
-    const session = AppDataSource.getRepository(AuthSession).create({
+    const repo = AppDataSource.getRepository(AuthSession);
+    const session = repo.create({
         id: randomBytes(32).toString("hex"),
         usuario,
         authMethod,
         createdAt: now,
         expiresAt: new Date(now.getTime() + SESSION_DURATION_MS),
     });
-    return AppDataSource.getRepository(AuthSession).save(session);
+    return repo.save(session);
 }
 
 export async function getSession(id: string | null): Promise<AuthSession | null> {
-    if (!id || !/^[a-f0-9]{64}$/.test(id)) return null;
+    if (!isSessionId(id)) return null;
     const repo = AppDataSource.getRepository(AuthSession);
     const session = await repo.findOne({where: {id}, relations: {usuario: true}});
     if (!session) return null;
@@ -38,9 +43,7 @@ export async function getSession(id: string | null): Promise<AuthSession | null>
 }
 
 export async function deleteSession(id: string | null): Promise<void> {
-    if (id && /^[a-f0-9]{64}$/.test(id)) {
-        await AppDataSource.getRepository(AuthSession).delete(id);
-    }
+    if (isSessionId(id)) await AppDataSource.getRepository(AuthSession).delete(id);
 }
 
 export function readCookie(req: Request, name: string): string | null {

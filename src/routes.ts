@@ -1,7 +1,7 @@
 import {Router} from "express";
 import {resincronizar} from "./controllers/intercomunicacion.controller";
 import {login, me, logout} from "./controllers/auth.controller";
-import {siauLogin, siauCallback} from "./controllers/siau.controller";
+import {siauLogin, siauCallback, siauBackchannelLogout} from "./controllers/siau.controller";
 import {
     getResumenMarcaciones,
     getJornada,
@@ -57,6 +57,7 @@ router.get("/auth/me", me);
 router.post("/auth/logout", logout);
 router.get("/auth/siau/login", siauLogin);
 router.get("/auth/siau/callback", siauCallback);
+router.post("/auth/siau/backchannel-logout", siauBackchannelLogout);
 
 // Rutas para operaciones con Terminales
 router.get("/terminal/:id",getTerminal);
